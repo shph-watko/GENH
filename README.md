@@ -11,65 +11,62 @@
 
 ## Platform
 
+- GitHub repository: `shph-watko/GENH`
 - Cloudflare Worker: `genh`
 - Cloudflare D1: `genh-db`
 - Cloudflare R2: `genh-assets`
-- GitHub: `shph-watko/GENH`
 
 Worker bindings:
 - `DB` — D1 database
 - `FILES` — R2 bucket
-- `GENH_SETUP_TOKEN` — secret text used only to initialize the first Admin account
 
-Do not commit secrets or credentials to this repository.
-
-## Initial administrator
-
-1. Open `/dashboard/setup`.
-2. Enter the one-time bootstrap token provided by the project owner.
-3. Create the Admin username, email and a strong password (at least 12 characters).
-4. Sign in at `/dashboard`.
-
-The setup endpoint refuses to create a second initial Admin once one exists. Keep the bootstrap token private.
+The one-time `GENH_SETUP_TOKEN` secret was removed after the first active Admin account was created.
 
 ## Local development
 
-Install Wrangler and authenticate with Cloudflare, then run:
+Install Wrangler and authenticate with Cloudflare:
 
 ```bash
 npm install --save-dev wrangler
 npx wrangler dev
 ```
 
-Apply future D1 migrations with:
+Apply D1 migrations:
 
 ```bash
 npx wrangler d1 migrations apply genh-db --remote
 ```
 
-Deploy the Worker with:
+Deploy:
 
 ```bash
 npx wrangler deploy
 ```
 
-The production D1 schema was initialized with `migrations/0001_initial.sql`.
+## Implemented system foundation
 
-## Included foundation
+- Responsive public website using a bright visual style, Font Awesome and SweetAlert2.
+- Member registration for PIM nursing students and network schools, with optional profile images in R2.
+- Login, show/hide password, remember-session warning, HttpOnly cookies, idle session expiry and login-attempt throttling.
+- Admin first-account bootstrap, now disabled by removing the one-time secret after initial setup.
+- Admin dashboard with overview, member review, activity creation and document folders / uploads.
+- Member portal with activity registration and point/hour summary.
+- Password change with current-password verification and invalidation of other active sessions.
+- Notification center: create/edit/delete, draft/publish/archive, role audiences, start/end schedule, multiple file and image attachments, SweetAlert2 preview, one-time per-user delivery, external URLs, internal menu links, image display and file download actions. File attachments support arbitrary file types up to 20 MB each.
+- Attendance check-in for registered members using GEN-H ID.
+- Hour approval queue, including generation of hour requests from checked-in participants.
+- Member point ledger with Bronze / Silver / Gold / Platinum levels.
+- News management, committee directory, gallery and general media uploads, editable survey titles/details/questions, certificate uploads, contact inbox and CSV member/hour/points reports.
+- D1 schema for users, members, activities, registrations, check-ins, hour requests, points, announcements, documents, surveys, certificates, committees, messages, notifications, gallery and audit logs.
+- Private R2 file retrieval through authenticated routes.
 
-- Bright, responsive Thai public website using Font Awesome and SweetAlert2.
-- Member registration for PIM nursing students and network schools.
-- Optional profile photo upload to private R2 storage.
-- Login with show/hide password, remember-session warning, secure HttpOnly cookies and logout.
-- Password hashing with PBKDF2-SHA-256, login attempt throttling and idle session expiry.
-- First-Admin bootstrap flow guarded by a Cloudflare secret.
-- Admin dashboard foundation: overview, member approval, activity creation, document folders and private file upload/download.
-- D1 schema for members, activities, registrations, check-ins, hour approvals, points, announcements, documents, surveys, certificates, committee directory, contact messages, settings and audit logs.
+## Migrations
 
-## Implementation status
+- `0001_initial.sql` — initial users, members, activities and operations schema.
+- `0002_notifications_and_operations.sql` — notification center, attachment, notification read tracking, gallery records and unique hour-request index.
 
-The repository currently contains the first deployable system foundation. Several administration modules are represented in the dashboard navigation and have database tables, but their full workflows still need to be implemented and tested in subsequent development: attendance/check-in, hour approval, points/levels, editable surveys, certificates, directory, gallery, calendar, messaging, reports, permission editor and exportable project reports.
+## Notes
 
-## Font
-
-The UI prefers a locally installed `TH Sarabun PSK` font and provides Sarabun as a web fallback. To guarantee the exact licensed TH Sarabun PSK font on every device, add an appropriately licensed webfont asset and configure it through the CSS font-face rule.
+- Maximum size for notification attachments, gallery files and certificates is 20 MB per file in the current API.
+- The UI prefers locally installed TH Sarabun PSK and uses Sarabun as a web fallback. Add a licensed webfont asset to guarantee identical typography across devices.
+- The current iteration establishes the primary workflows. Browser-level end-to-end checks for every role and workflow are still required before a broad production launch.
