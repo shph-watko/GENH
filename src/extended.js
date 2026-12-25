@@ -504,6 +504,20 @@ export async function extendedApi(req, env, url) {
     await env.DB.prepare("DELETE FROM surveys WHERE id=?").bind(surveyDelete[1]).run();
     return json({ message: "ลบแบบประเมินเรียบร้อยแล้ว" });
   }
+  if (p === "/api/member/surveys" && method === "GET") {
+    const user = await authUser(req, env);
+    if (!user || user.role !== "member") return json({ message: "กรุณาเข้าสู่ระบบสมาชิก" }, 401);
+    const member = await env.DB.prepare("SELECT id,approval_status FROM members WHERE user_id=?").bind(user.id).first();
+    if (!member || member.approval_status !== "approved") return json({ surveys: [] });
+    const q = await env.DB.prepare("SELECT s.*,a.title AS activity_title FROM surveys s LEFT JOIN activities a ON a.id=s.activity_id WHERE s.is_active=1 AND (s.activity_id IS NULL OR EXISTS(SELECT 1 FROM activity_registrations r WHERE r.activity_id=s.activity_id AND r.member_id=?)) ORDER BY s.created_at DESC").bind(member.id).all();
+    const surveys=[];
+    for (const x of q.results || []) {
+      const questions=await env.DB.prepare("SELECT id,question_text,question_type,options_json,required,sort_order FROM survey_questions WHERE survey_id=? ORDER BY sort_order").bind(x.id).all();
+      const answered=await env.DB.prepare("SELECT COUNT(*) n FROM survey_responses WHERE survey_id=? AND member_id=?").bind(x.id,member.id).first();
+      if (!answered.n) surveys.push({...x,questions:questions.results||[]});
+    }
+    return json({ surveys });
+  }
   const surveyResponse = p.match(/^\/api\/member\/surveys\/([^/]+)\/responses$/);
   if (surveyResponse && method === "POST") {
     const user = await authUser(req, env);
