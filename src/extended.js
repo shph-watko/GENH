@@ -263,6 +263,30 @@ export async function extendedApi(req, env, url) {
     return json({ message: "บันทึกข้อมูลกิจกรรมเรียบร้อยแล้ว" });
   }
 
+  // Document file metadata management.
+  const docItem = p.match(/^\/api\/admin\/documents\/([^/]+)$/);
+  if (docItem && ["PATCH","DELETE"].includes(method)) {
+    const user = await authUser(req, env);
+    if (!user || !["admin","committee"].includes(user.role)) return json({ message: "ท่านไม่มีสิทธิ์จัดการเอกสาร" }, 403);
+    const row = await env.DB.prepare("SELECT * FROM documents WHERE id=?").bind(docItem[1]).first();
+    if (!row) return json({ message: "ไม่พบเอกสาร" }, 404);
+    if (method === "DELETE") {
+      if (user.role !== "admin") return json({ message: "เฉพาะผู้ดูแลระบบเท่านั้นที่ลบเอกสารได้" }, 403);
+      await env.FILES.delete(row.object_key);
+      await env.DB.prepare("DELETE FROM documents WHERE id=?").bind(row.id).run();
+      await audit(env,user,"document_deleted","document",row.id);
+      return json({ message: "ลบเอกสารเรียบร้อยแล้ว" });
+    }
+    const b = await body(req);
+    if (b.folderId) {
+      const folder = await env.DB.prepare("SELECT id FROM document_folders WHERE id=?").bind(b.folderId).first();
+      if (!folder) return json({ message: "ไม่พบโฟลเดอร์ที่เลือก" }, 404);
+    }
+    await env.DB.prepare("UPDATE documents SET name=?,file_name=?,folder_id=? WHERE id=?")
+      .bind(b.fileName ?? row.file_name,b.fileName ?? row.file_name,b.folderId === undefined ? row.folder_id : (b.folderId || null),row.id).run();
+    return json({ message: "แก้ไขข้อมูลเอกสารเรียบร้อยแล้ว" });
+  }
+
   // Check-in management
   if (p === "/api/admin/checkins" || p.startsWith("/api/admin/checkins/")) {
     const user = await authUser(req, env);
@@ -443,6 +467,14 @@ export async function extendedApi(req, env, url) {
     if (!row) return json({ message: "ไม่พบไฟล์" }, 404);
     return readAttachment(env, row, isImage(row.content_type) ? "inline" : "attachment");
   }
+  const galleryEdit = p.match(/^\/api\/admin\/gallery\/([^/]+)$/);
+  if (galleryEdit && method === "PATCH") {
+    const user = await authUser(req, env);
+    if (!user || !["admin","committee"].includes(user.role)) return json({ message: "ท่านไม่มีสิทธิ์แก้ไขผลงาน" }, 403);
+    const b = await body(req);
+    await env.DB.prepare("UPDATE gallery_items SET title=COALESCE(?,title),description=COALESCE(?,description) WHERE id=?").bind(b.title ?? null,b.description ?? null,galleryEdit[1]).run();
+    return json({ message: "แก้ไขข้อมูลผลงานเรียบร้อยแล้ว" });
+  }
   const galleryDelete = p.match(/^\/api\/admin\/gallery\/([^/]+)$/);
   if (galleryDelete && method === "DELETE") {
     const user = await authUser(req, env);
@@ -568,6 +600,16 @@ export async function extendedApi(req, env, url) {
     if (!member) return json({ certificates: [] });
     const q = await env.DB.prepare("SELECT c.id,c.file_name,c.issued_at,a.title AS activity_title FROM certificates c LEFT JOIN activities a ON a.id=c.activity_id WHERE c.member_id=? OR (c.member_id IS NULL AND c.activity_id IN (SELECT activity_id FROM activity_registrations WHERE member_id=?)) ORDER BY c.created_at DESC").bind(member.id,member.id).all();
     return json({ certificates: (q.results||[]).map(x=>({...x,url:"/api/member/certificates/"+x.id+"/file"})) });
+  }
+  const certificateItem = p.match(/^\/api\/admin\/certificates\/([^/]+)$/);
+  if (certificateItem && method === "DELETE") {
+    const user = await authUser(req, env);
+    if (!user || user.role !== "admin") return json({ message: "เฉพาะผู้ดูแลระบบเท่านั้นที่ลบเกียรติบัตรได้" }, 403);
+    const row = await env.DB.prepare("SELECT object_key FROM certificates WHERE id=?").bind(certificateItem[1]).first();
+    if (!row) return json({ message: "ไม่พบเกียรติบัตร" }, 404);
+    await env.FILES.delete(row.object_key);
+    await env.DB.prepare("DELETE FROM certificates WHERE id=?").bind(certificateItem[1]).run();
+    return json({ message: "ลบเกียรติบัตรเรียบร้อยแล้ว" });
   }
   const memberCertificate = p.match(/^\/api\/member\/certificates\/([^/]+)\/file$/);
   if (memberCertificate && method === "GET") {
