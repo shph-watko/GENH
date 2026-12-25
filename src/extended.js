@@ -199,6 +199,71 @@ export async function extendedApi(req, env, url) {
     return json({ message: "ไม่พบรายการที่ร้องขอ" }, 404);
   }
 
+  // User and role administration. Fine-grained menu permissions can be added on top of these roles.
+  if (p === "/api/admin/users" && ["GET","POST"].includes(method)) {
+    const user = await authUser(req, env);
+    if (!user || user.role !== "admin") return json({ message: "เฉพาะผู้ดูแลระบบเท่านั้นที่จัดการบัญชีผู้ใช้ได้" }, 403);
+    if (method === "GET") {
+      const q = await env.DB.prepare("SELECT id,username,email,full_name,role,status,created_at,last_login_at FROM users ORDER BY created_at DESC LIMIT 500").all();
+      return json({ users: q.results || [] });
+    }
+    const b = await body(req);
+    const role = ["admin","committee","member","advisor"].includes(b.role) ? b.role : "member";
+    const status = ["active","pending","disabled"].includes(b.status) ? b.status : "pending";
+    if (!String(b.fullName||"").trim() || !String(b.username||"").trim() || !String(b.email||"").trim() || !b.password || b.password.length < 12) return json({ message: "กรุณากรอกชื่อ ชื่อผู้ใช้ อีเมล และรหัสผ่านอย่างน้อย 12 ตัวอักษร" }, 400);
+    if (role === "admin" && status === "active") {
+      const count = await env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='admin' AND status='active'").first();
+      if (count.n >= 1) return json({ message: "มีบัญชี Admin ที่ใช้งานอยู่แล้ว หากต้องการเพิ่มผู้ดูแล โปรดกำหนดสิทธิ์ผู้ดูแลรายอื่นตามนโยบายของหน่วยงาน" }, 409);
+    }
+    const x = uid(), salt = toHex(crypto.getRandomValues(new Uint8Array(16))), digest = await passwordDigest(b.password, salt), now = Date.now();
+    try {
+      await env.DB.prepare("INSERT INTO users(id,username,email,password_hash,password_salt,full_name,role,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        .bind(x,b.username.trim(),b.email.trim().toLowerCase(),digest,salt,b.fullName.trim(),role,status,now,now).run();
+      await audit(env,user,"user_created","user",x,{role,status});
+      return json({ message: "สร้างบัญชีผู้ใช้งานเรียบร้อยแล้ว", id: x }, 201);
+    } catch (e) { return json({ message: "ไม่สามารถสร้างบัญชีได้ ชื่อผู้ใช้หรืออีเมลอาจถูกใช้งานแล้ว" }, 409); }
+  }
+  const userItem = p.match(/^\/api\/admin\/users\/([^/]+)$/);
+  if (userItem && method === "PATCH") {
+    const user = await authUser(req, env);
+    if (!user || user.role !== "admin") return json({ message: "เฉพาะผู้ดูแลระบบเท่านั้นที่แก้ไขสิทธิ์ได้" }, 403);
+    const b = await body(req), target = await env.DB.prepare("SELECT id,role,status FROM users WHERE id=?").bind(userItem[1]).first();
+    if (!target) return json({ message: "ไม่พบบัญชีผู้ใช้งาน" }, 404);
+    const role = b.role === undefined ? target.role : b.role;
+    const status = b.status === undefined ? target.status : b.status;
+    if (!["admin","committee","member","advisor"].includes(role) || !["active","pending","disabled"].includes(status)) return json({ message: "ข้อมูลสิทธิ์หรือสถานะไม่ถูกต้อง" }, 400);
+    if (target.id === user.id && (role !== "admin" || status !== "active")) return json({ message: "ไม่สามารถลดสิทธิ์หรือปิดบัญชีผู้ดูแลที่กำลังใช้งานอยู่ได้" }, 400);
+    if (target.role === "admin" && target.status === "active" && (role !== "admin" || status !== "active")) {
+      const count = await env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='admin' AND status='active'").first();
+      if (count.n <= 1) return json({ message: "ต้องมีบัญชี Admin ที่ใช้งานได้อย่างน้อยหนึ่งบัญชี" }, 409);
+    }
+    await env.DB.prepare("UPDATE users SET role=?,status=?,updated_at=? WHERE id=?").bind(role,status,Date.now(),target.id).run();
+    if (status !== "active" || role !== target.role) await env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND id<>?").bind(target.id,user.sid).run();
+    await audit(env,user,"user_role_or_status_changed","user",target.id,{role,status});
+    return json({ message: "ปรับสิทธิ์บัญชีผู้ใช้งานเรียบร้อยแล้ว" });
+  }
+
+  // Activity editing and publishing controls.
+  const activityItem = p.match(/^\/api\/admin\/activities\/([^/]+)$/);
+  if (activityItem && ["PATCH","DELETE"].includes(method)) {
+    const user = await authUser(req, env);
+    if (!user || !["admin","committee"].includes(user.role)) return json({ message: "ท่านไม่มีสิทธิ์จัดการกิจกรรม" }, 403);
+    const old = await env.DB.prepare("SELECT * FROM activities WHERE id=?").bind(activityItem[1]).first();
+    if (!old) return json({ message: "ไม่พบกิจกรรม" }, 404);
+    if (method === "DELETE") {
+      if (user.role !== "admin") return json({ message: "เฉพาะผู้ดูแลระบบเท่านั้นที่ลบกิจกรรมได้" }, 403);
+      await env.DB.prepare("DELETE FROM activities WHERE id=?").bind(old.id).run();
+      await audit(env,user,"activity_deleted","activity",old.id);
+      return json({ message: "ลบกิจกรรมเรียบร้อยแล้ว" });
+    }
+    const b = await body(req), status = b.status ?? old.status;
+    if (!["draft","published","closed"].includes(status)) return json({ message: "สถานะกิจกรรมไม่ถูกต้อง" }, 400);
+    await env.DB.prepare("UPDATE activities SET title=?,description=?,start_date=?,end_date=?,location=?,capacity=?,hours=?,status=?,updated_at=? WHERE id=?")
+      .bind(b.title ?? old.title,b.description ?? old.description,b.startDate ?? old.start_date,b.endDate ?? old.end_date,b.location ?? old.location,b.capacity === undefined ? old.capacity : (b.capacity === "" ? null : Number(b.capacity)),b.hours === undefined ? old.hours : Number(b.hours),status,Date.now(),old.id).run();
+    await audit(env,user,"activity_updated","activity",old.id,{status});
+    return json({ message: "บันทึกข้อมูลกิจกรรมเรียบร้อยแล้ว" });
+  }
+
   // Check-in management
   if (p === "/api/admin/checkins" || p.startsWith("/api/admin/checkins/")) {
     const user = await authUser(req, env);
