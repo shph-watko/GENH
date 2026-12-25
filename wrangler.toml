@@ -1,0 +1,17 @@
+name = "genh"
+main = "src/index.js"
+compatibility_date = "2026-12-25"
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "genh-db"
+database_id = "5891b74e-fe13-420f-b4cb-d9faf6b07959"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "genh-assets"
+
+[observability]
+enabled = true
