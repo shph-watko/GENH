@@ -212,6 +212,7 @@ export async function extendedApi(req, env, url) {
     const b = await body(req);
     const role = ["admin","committee","member","advisor"].includes(b.role) ? b.role : "member";
     const status = ["active","pending","disabled"].includes(b.status) ? b.status : "pending";
+    if (role === "member") return json({ message: "การสร้างบัญชีสมาชิกต้องสมัครผ่านแบบฟอร์มสมาชิก เพื่อเชื่อมโยงข้อมูล GEN-H ID" }, 400);
     if (!String(b.fullName||"").trim() || !String(b.username||"").trim() || !String(b.email||"").trim() || !b.password || b.password.length < 12) return json({ message: "กรุณากรอกชื่อ ชื่อผู้ใช้ อีเมล และรหัสผ่านอย่างน้อย 12 ตัวอักษร" }, 400);
     const x = uid(), salt = toHex(crypto.getRandomValues(new Uint8Array(16))), digest = await passwordDigest(b.password, salt), now = Date.now();
     try {
