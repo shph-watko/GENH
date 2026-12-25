@@ -160,8 +160,10 @@ export async function extendedApi(req, env, url) {
         const found = await env.DB.prepare("SELECT id FROM notification_attachments WHERE id=? AND notification_id=?").bind(attachment, old.id).first();
         if (!found) return json({ message: "ไม่พบไฟล์ที่เลือกสำหรับปุ่ม" }, 400);
       }
+      if (!audience.length) return json({ message: "กรุณาเลือกกลุ่มผู้รับอย่างน้อยหนึ่งกลุ่ม" }, 400);
       await env.DB.prepare("UPDATE notifications SET title=?,body=?,button_label=?,button_type=?,button_url=?,menu_target=?,button_attachment_id=?,audience_roles=?,status=?,starts_at=?,ends_at=?,published_at=?,updated_at=? WHERE id=?")
         .bind(title, content, b.buttonLabel ?? old.button_label, type, type === "external" ? urlValue : null, type === "menu" ? menu : null, attachment, JSON.stringify(audience), status, b.startsAt === undefined ? old.starts_at : (b.startsAt ? Date.parse(b.startsAt) : null), b.endsAt === undefined ? old.ends_at : (b.endsAt ? Date.parse(b.endsAt) : null), status === "published" ? (old.published_at || now) : null, now, old.id).run();
+      if (status === "published" && old.status !== "published") await env.DB.prepare("DELETE FROM notification_reads WHERE notification_id=?").bind(old.id).run();
       await audit(env, user, "notification_updated", "notification", old.id, { status });
       return json({ message: "บันทึกการแก้ไขเรียบร้อยแล้ว" });
     }
@@ -211,10 +213,6 @@ export async function extendedApi(req, env, url) {
     const role = ["admin","committee","member","advisor"].includes(b.role) ? b.role : "member";
     const status = ["active","pending","disabled"].includes(b.status) ? b.status : "pending";
     if (!String(b.fullName||"").trim() || !String(b.username||"").trim() || !String(b.email||"").trim() || !b.password || b.password.length < 12) return json({ message: "กรุณากรอกชื่อ ชื่อผู้ใช้ อีเมล และรหัสผ่านอย่างน้อย 12 ตัวอักษร" }, 400);
-    if (role === "admin" && status === "active") {
-      const count = await env.DB.prepare("SELECT COUNT(*) n FROM users WHERE role='admin' AND status='active'").first();
-      if (count.n >= 1) return json({ message: "มีบัญชี Admin ที่ใช้งานอยู่แล้ว หากต้องการเพิ่มผู้ดูแล โปรดกำหนดสิทธิ์ผู้ดูแลรายอื่นตามนโยบายของหน่วยงาน" }, 409);
-    }
     const x = uid(), salt = toHex(crypto.getRandomValues(new Uint8Array(16))), digest = await passwordDigest(b.password, salt), now = Date.now();
     try {
       await env.DB.prepare("INSERT INTO users(id,username,email,password_hash,password_salt,full_name,role,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
