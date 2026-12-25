@@ -1,4 +1,4 @@
-const IDLE = 3600000, SHORT = 28800000, REMEMBER = 2592000000, ITER = 210000;
+const IDLE = 3600000, SHORT = 28800000, REMEMBER = 2592000000, ITER = 100000;
 const json = (d,s=200,h={}) => new Response(JSON.stringify(d),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...h}});
 const id = () => crypto.randomUUID();
 const hex = b => Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
